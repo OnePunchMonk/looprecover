@@ -1,0 +1,8 @@
+s1_results/
+s2_results/
+s4_results/
+s5_results/
+all_results/
+__pycache__/
+*.pyc
+HANDOFF.md

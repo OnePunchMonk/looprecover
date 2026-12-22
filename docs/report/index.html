@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Can looping recover INT4 loss in Krea 2?</title>
+<meta name="claude:search" content="A research report on whether repeating or correcting 4-bit quantized transformer blocks recovers image quality in the Krea 2 12B diffusion model. It walks through five experiments with charts, diagrams and sample images, and ends with a negative result for looping. Also described as an ablation study, quantization experiment log or negative-results write-up.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+/* layout idea: one narrow reading column, wide figure cards; evidence (charts, numbers) leads each section, prose follows */
+:root{
+  --bg:#f5f7fa; --card:#ffffff; --ink:#14213d; --muted:#5b6b82; --line:#dde3ec;
+  --accent:#0f766e; --turbo:#1d4ed8; --raw:#c2410c; --good:#047857; --warn:#b45309; --bad:#b91c1c;
+  --code:#1e293b; --codeink:#22c55e;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif; --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1040px;margin:0 auto;padding:0 20px}
+header.top{padding:48px 0 28px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#fff,var(--bg))}
+.eyebrow{font:500 12px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.1;margin:14px 0 12px;letter-spacing:-.02em;text-wrap:balance}
+.lede{font-size:18px;color:var(--muted);max-width:68ch;margin:0}
+nav.toc{position:sticky;top:0;z-index:5;background:rgba(245,247,250,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav.toc .wrap{display:flex;gap:6px;overflow-x:auto;padding:10px 20px}
+nav.toc a{font:500 13px/1 var(--mono);color:var(--muted);text-decoration:none;padding:8px 10px;border-radius:6px;white-space:nowrap}
+nav.toc a:hover,nav.toc a:focus-visible{background:#e8edf4;color:var(--ink);outline:none}
+section{padding:44px 0 8px}
+h2{font-size:26px;line-height:1.2;margin:6px 0 10px;letter-spacing:-.01em;text-wrap:balance}
+h3{font-size:17px;margin:26px 0 6px}
+p{max-width:70ch;margin:0 0 14px}
+.sid{font:500 12px/1 var(--mono);color:var(--muted);letter-spacing:.06em}
+.verdict{background:var(--card);border:1px solid var(--line);border-left:6px solid var(--bad);border-radius:10px;padding:22px 24px;margin:28px 0 18px}
+.verdict h2{margin:0 0 8px;font-size:22px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 18px 16px}
+.tile .n{font:500 30px/1.1 var(--mono);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.tile .l{color:var(--muted);font-size:14px;margin-top:8px}
+.tile.bad{border-top:4px solid var(--bad)} .tile.warn{border-top:4px solid var(--warn)} .tile.good{border-top:4px solid var(--good)}
+figure{margin:18px 0 22px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+figure img{width:100%;height:auto;display:block;border-radius:4px}
+figcaption{font-size:13.5px;color:var(--muted);margin-top:10px;max-width:90ch}
+.chartbox{position:relative;height:310px}
+.chartbox.tall{height:340px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}
+.cols figure{margin:0}
+.take{border-left:3px solid var(--accent);padding:2px 0 2px 14px;margin:14px 0;max-width:72ch}
+.take b{color:var(--accent)}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;white-space:normal}
+th{font:500 12px/1.2 var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.scroll{overflow-x:auto}
+.mono{font-family:var(--mono)}
+.chip{display:inline-block;font:500 12px/1 var(--mono);padding:4px 7px;border-radius:5px;background:#e8edf4;color:var(--ink)}
+.chip.bad{background:#fee2e2;color:var(--bad)} .chip.good{background:#d1fae5;color:var(--good)} .chip.warn{background:#fef3c7;color:var(--warn)}
+pre.code{background:var(--code);color:var(--codeink);border-radius:8px;padding:14px 16px;font:13px/1.55 var(--mono);overflow-x:auto;margin:12px 0}
+.grid5{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.grid5 figure{margin:0;padding:8px}
+.grid5 figcaption{margin:6px 2px 2px;font:12.5px/1.35 var(--mono);color:var(--ink)}
+.grid5 figcaption span{display:block;color:var(--muted)}
+ul.plain{padding-left:20px;max-width:72ch} ul.plain li{margin:6px 0}
+.forest text{font:12px var(--mono);fill:var(--ink)} .forest .mut{fill:var(--muted)}
+footer{padding:36px 0 60px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);margin-top:40px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font:12.5px var(--mono);color:var(--muted);margin:2px 0 8px}
+.legend i{display:inline-block;width:18px;height:0;border-top:3px solid;vertical-align:middle;margin-right:6px}
+@media (max-width:560px){.wrap{padding:0 16px} .chartbox{height:260px} h2{font-size:22px}}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <div class="eyebrow">Krea 2 · 12B DiT · INT4 · five experiments</div>
+  <h1>Can looping recover INT4 loss in Krea 2?</h1>
+  <p class="lede">We quantized Krea 2 Raw and Turbo to simulated 4-bit weights and asked whether repeating a block, with or without a learned gate, brings back what quantization removed. It does not. A plain learned correction helps on Raw.</p>
+</div></header>
+<nav class="toc" aria-label="Sections"><div class="wrap">
+  <a href="#answer">Answer</a><a href="#arc">Arc</a><a href="#s1">S1 Map</a><a href="#s2">S2 Loop</a><a href="#s3">S3 Correct</a><a href="#s4">S4 Recheck</a><a href="#s5">S5 Gate</a><a href="#samples">Samples</a><a href="#limits">Limits</a><a href="#repro">Repro</a>
+</div></nav>
+<main class="wrap">
+
+<section id="answer" style="padding-top:8px">
+  <div class="verdict">
+    <h2>Looping does not recover INT4 loss here.</h2>
+    <p style="margin:0">Naive looping makes images worse. A gated loop with 24 trained parameters is no better than plain INT4 and no better than a control that never loops. What did help is a rank-32 learned correction on Raw. Turbo's gain from the same correction is inside the noise.</p>
+  </div>
+  <div class="tiles">
+    <div class="tile bad"><div class="n">0.195 → 0.560</div><div class="l">Raw LPIPS to BF16 when blocks 21–26 are looped twice (a = 1.0). Lower is better.</div></div>
+    <div class="tile warn"><div class="n">−0.0014</div><div class="l">Gated loop vs INT4 on Turbo, 24 pairs. 95% CI [−0.006, +0.004], so no measurable gain.</div></div>
+    <div class="tile good"><div class="n">−45%</div><div class="l">Raw output error with a trained rank-32 correction (0.088 → 0.048). LPIPS 0.195 → 0.165.</div></div>
+  </div>
+</section>
+
+<section id="arc">
+  <div class="sid">OVERVIEW</div><h2>Five experiments, one question</h2>
+  <p>Each stage was designed after reading the one before it. The first four tell us where INT4 hurts and what does not fix it. The fifth gives looping its best shot.</p>
+  <figure><img src="d1.png" alt="Timeline of the five experiments S1 to S5, each with its key numbers and outcome" width="2400" height="1823">
+  <figcaption>Experiment arc. Dark boxes hold the headline numbers; the colored box is the outcome. LPIPS is the image distance to the BF16 render.</figcaption></figure>
+</section>
+
+<section id="s1">
+  <div class="sid">S1 · SENSITIVITY MAP</div><h2>Error grows with depth, but that is drift</h2>
+  <p>We fake-quantized every Linear layer (round-to-nearest, group size 64) and compared each block's output to BF16 on four prompts. Relative error rises steadily toward the end of the network.</p>
+  <figure>
+    <div class="legend"><span><i style="border-color:var(--turbo)"></i>Turbo INT4</span><span><i style="border-color:var(--raw)"></i>Raw INT4</span><span><i style="border-color:var(--turbo);border-top-style:dashed"></i>Turbo INT8</span><span><i style="border-color:var(--raw);border-top-style:dashed"></i>Raw INT8</span></div>
+    <div class="chartbox tall"><canvas id="c_s1" role="img" aria-label="Line chart of mean relative error per block for Turbo and Raw at INT4 and INT8"></canvas></div>
+    <figcaption>Mean E<sub>l</sub> = ‖h<sub>FP</sub> − h<sub>Q</sub>‖ / ‖h<sub>FP</sub>‖ at each block output. Block 25 is the worst in every setting (Turbo INT4 0.641, Raw INT4 0.405).</figcaption>
+  </figure>
+  <div class="take"><b>Catch.</b> E<sub>l</sub> is cumulative: each block inherits the error of the ones before it. It does not say which block is the damaged one. S2 isolates that.</div>
+</section>
+
+<section id="s2">
+  <div class="sid">S2 · LOOP IT</div><h2>Naive looping hurts, and no block is special</h2>
+  <p>To separate local damage from drift, we quantized one block at a time and measured the error of the final transformer output on replayed inputs.</p>
+  <div class="cols">
+    <figure><h3 style="margin-top:0">Damage from quantizing one block</h3><div class="chartbox"><canvas id="c_iso" role="img" aria-label="Output error when only one block is INT4, per block"></canvas></div>
+    <figcaption>Almost flat across depth: 0.016–0.022 on Turbo, 0.004–0.008 on Raw. Only block 0 (and Raw block 27) stand out. There is no cluster of late "sensitive" blocks.</figcaption></figure>
+    <figure><h3 style="margin-top:0">Cost of looping one block (a = 1.0)</h3><div class="chartbox"><canvas id="c_loop1" role="img" aria-label="Output error when a single block is repeated, per block"></canvas></div>
+    <figcaption>Repeating any one block adds 0.09–0.2 output error, roughly 8–20 times the damage it was meant to repair. The first and last blocks are catastrophic (0.64–0.75).</figcaption></figure>
+  </div>
+  <h3>Image-level result</h3>
+  <figure>
+    <div class="legend"><span><i style="border-color:var(--turbo)"></i>Turbo</span><span><i style="border-color:var(--raw)"></i>Raw</span></div>
+    <div class="chartbox"><canvas id="c_s2b" role="img" aria-label="Grouped bar chart of LPIPS for six conditions on Turbo and Raw"></canvas></div>
+    <figcaption>LPIPS to BF16 (lower is better; Turbo 4 prompts, Raw 2 prompts, one seed). Looping blocks 21–26 twice at full strength is about 3× worse than doing nothing; a = 0.5 hurts less but still hurts. Extra denoising steps help Raw slightly and hurt Turbo, which was distilled for 8 steps. Keeping blocks 21–26 at INT8 changes almost nothing.</figcaption>
+  </figure>
+  <div class="take"><b>Why.</b> Repeating a quantized block reuses the same rounded weights, so its systematic error is applied twice instead of averaged out.</div>
+</section>
+
+<section id="s3">
+  <div class="sid">S3 · CORRECT IT</div><h2>A learned correction works on Raw</h2>
+  <p>Instead of repeating a block, add a rank-32 low-rank residual to every block Linear (<span class="mono">y = Wq·x + B(A·x)</span>) and train it to match the BF16 transformer output. Initializing A and B from an SVD of the quantization residual gave a small head start without training.</p>
+  <div class="cols">
+    <figure><h3 style="margin-top:0">Held-out output error</h3><div class="chartbox"><canvas id="c_s3a" role="img" aria-label="Output error for plain INT4, SVD init, transfer and trained correction"></canvas></div></figure>
+    <figure><h3 style="margin-top:0">LPIPS to BF16</h3><div class="chartbox"><canvas id="c_s3b" role="img" aria-label="LPIPS for plain INT4, SVD init, transfer and trained correction"></canvas></div></figure>
+  </div>
+  <p style="font-size:13.5px;color:var(--muted);margin:10px 0 0">SVD init: correction initialized from an SVD of the quantization residual, no training. Raw-trained → Turbo: the Raw adapter applied to Turbo (no Raw bar). trained: trained on the same model it is evaluated on.</p>
+  <div class="take"><b>Raw:</b> output error 0.088 → 0.048 and LPIPS 0.195 → 0.165 (2 prompts). <b>Turbo:</b> output error improved slightly (0.113 → 0.102) yet LPIPS looked worse (0.297 → 0.341, 4 prompts). A correction trained on Raw and applied to Turbo gave no LPIPS gain (0.306).</div>
+  <p>The Turbo result looked like a real loss. S4 checks whether it was.</p>
+</section>
+
+<section id="s4">
+  <div class="sid">S4 · RE-CHECK TURBO</div><h2>The Turbo "loss" was noise</h2>
+  <p>S3 trained on 4 of Turbo's 8 denoising steps and judged images on 4 prompts. S4 reran the same adapter on 12 unseen prompts × 2 seeds (24 pairs), with the correction switched on at all steps, only the trained steps, or only the untrained ones.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Condition</th><th>LPIPS</th><th>± SEM</th><th>Δ vs INT4 (paired)</th><th>Pairs improved</th></tr></thead>
+    <tbody>
+      <tr><td>INT4</td><td>0.337</td><td>0.027</td><td>–</td><td>–</td></tr>
+      <tr><td>Adapter, all 8 steps</td><td>0.326</td><td>0.023</td><td>−0.011 ± 0.010</td><td>13 / 24</td></tr>
+      <tr><td>Adapter, trained steps only</td><td>0.327</td><td>0.024</td><td>−0.010 ± 0.009</td><td>12 / 24</td></tr>
+      <tr><td>Adapter, untrained steps only</td><td>0.327</td><td>0.026</td><td>−0.010 ± 0.005</td><td>16 / 24</td></tr>
+    </tbody></table></div>
+  <div class="cols" style="margin-top:16px">
+    <figure><h3 style="margin-top:0">Velocity error per step</h3><div class="chartbox"><canvas id="c_s4v" role="img" aria-label="Relative velocity error per denoising step for four conditions"></canvas></div>
+    <figcaption>Replaying BF16 states through the INT4 model. The adapter lowers error exactly at the steps where it is on.</figcaption></figure>
+    <figure><h3 style="margin-top:0">Latent distance to BF16</h3><div class="chartbox"><canvas id="c_s4l" role="img" aria-label="Latent distance to the BF16 trajectory per step for four conditions"></canvas></div>
+    <figcaption>Distance after each step. Errors compound over the 8 steps for every condition; the adapter shaves a few percent off (0.537 → 0.516 at the end).</figcaption></figure>
+  </div>
+  <div class="take"><b>Read it carefully.</b> No pattern of seen vs unseen steps, and no sign that fixing the velocity makes the latent worse. The adapter is slightly better than INT4, but the gain sits inside one standard error. The honest statement is "no measurable change on Turbo".</div>
+</section>
+
+<section id="s5">
+  <div class="sid">S5 · GATED LOOPING</div><h2>A fair test for the looping hypothesis</h2>
+  <p>This is the strongest version we could justify: three middle blocks (11–13), one scalar gate per block and denoising step (24 parameters, initialized at zero so the model starts as plain INT4), trained by backpropagating through two consecutive denoising steps against BF16 trajectories. A <b>matched control</b> uses the same gate and training on the block's own residual without a second pass, so any benefit that is just "rescale the residual" shows up there.</p>
+<pre class="code">loop     out = h1 + a[l,t] * (B(h1) - h1)      a = 0.15 * tanh(theta[l,t])
+rescale  out = h1 + a[l,t] * (h1 - h)          same gate, no second pass
+verdict rule (pre-registered): SUPPORT if LPIPS &lt;= 0.310 and loop beats INT4 and rescale with CIs below zero</pre>
+  <figure>
+    <div id="forest" style="overflow-x:auto"></div>
+    <figcaption>Change in LPIPS on 24 paired Turbo generations (12 prompts × 2 seeds), 95% bootstrap CI resampling prompts. Negative means the first method is better. Every interval crosses zero.</figcaption>
+  </figure>
+  <div class="scroll"><table>
+    <thead><tr><th>Condition</th><th>Mean LPIPS</th><th>Δ vs INT4</th><th>95% CI</th></tr></thead>
+    <tbody id="s5tab"></tbody></table></div>
+  <div class="take"><b>Verdict: inconclusive, leaning no.</b> The gated loop (0.3354) is a hair below INT4 (0.3368) and a hair above the no-loop control (0.3329). INT4 was reproduced exactly from S4 (max difference 0.0000), so the comparison is sound.</div>
+  <h3>Why it was unlikely to work</h3>
+  <p>Before training we measured how much of each block's local error a second pass could cancel with the best possible scalar. The share is about 0.7%, lower than for the no-loop direction (1.0–1.6%).</p>
+  <div class="scroll"><table><thead><tr><th>Block</th><th>cos² loop</th><th>cos² rescale</th><th>oracle α loop</th><th>oracle α rescale</th></tr></thead><tbody id="s5diag"></tbody></table></div>
+  <h3>What the gates learned</h3>
+  <p>The gates stayed small (|α| ≤ 0.06 for the loop, ≤ 0.08 for the control) and wandered in sign from step to step, with no stable pattern. Rows are blocks 11, 12, 13; columns are denoising steps 0–7.</p>
+  <div class="cols" style="grid-template-columns:1fr"><figure><h3 style="margin-top:0">Loop gates α</h3><div class="scroll"><table id="g_loop"></table></div></figure><figure><h3 style="margin-top:0">Control gates α</h3><div class="scroll"><table id="g_resc"></table></div></figure></div>
+</section>
+
+<section id="samples">
+  <div class="sid">SAMPLES</div><h2>What the differences look like</h2>
+  <p>Same prompt and seed throughout; each caption shows that image's LPIPS to the BF16 render. At this scale the INT4 variants are hard to tell apart, which matches the small deltas above. Prompt: "a cyberpunk ramen stall at night, glowing sign reading 'RAMEN', rain reflections".</p>
+  <div class="grid5" id="samp4"></div>
+  <p style="margin-top:14px">A single image can go either way: here the Turbo correction scores slightly worse than INT4 (0.452 vs 0.424), while on other pairs it scores better. The average over 24 pairs is what counts.</p>
+  <p class="mono" style="font-size:13px;color:var(--muted)">Images are 384 px downsizes of 1024 px renders. Krea 2 weights are under the Krea 2 Community License.</p>
+</section>
+
+<section id="variants">
+  <div class="sid">REFERENCE</div><h2>What each variant does to a block</h2>
+  <figure><img src="d2.png" alt="Five rows showing plain INT4, naive loop, gated loop, rescale control and learned correction as block pipelines with their formulas and results" width="2400" height="1700">
+  <figcaption>Blue boxes are the INT4 block, red dashed is the repeated pass, purple is learned parameters.</figcaption></figure>
+</section>
+
+<section id="limits">
+  <div class="sid">LIMITS</div><h2>What this does not show</h2>
+  <ul class="plain">
+    <li><b>Simulated INT4.</b> Weights are rounded and stored in BF16 (round-to-nearest, group 64). No SVDQuant, ConvRot or DiTAS baseline, no real 4-bit kernels, and no memory or speed measurement. A stronger quantizer would leave less to recover.</li>
+    <li><b>One gate design.</b> S5 rules out a 24-parameter scalar gate on blocks 11–13. A gate conditioned on the hidden state, other blocks or longer training are untested.</li>
+    <li><b>Small samples.</b> Turbo conclusions use 24 pairs; Raw LPIPS in S2 and S3 uses only 2 prompts. One seed throughout, so seed-to-seed spread is unknown.</li>
+    <li><b>Not recurrent.</b> The S3 correction is an additive low-rank residual, not a repeated block, so it says nothing in favor of looping.</li>
+    <li><b>One metric family.</b> LPIPS and output error only. No prompt-alignment score and no human preference check.</li>
+  </ul>
+  <h3>Compute</h3>
+  <div class="scroll"><table><thead><tr><th>Stage</th><th>Hardware</th><th>Runtime</th><th>Est. cost</th></tr></thead><tbody>
+    <tr><td>S1 sensitivity map</td><td>A100 80GB, HF Jobs</td><td>14 min</td><td>≈ $0.6</td></tr>
+    <tr><td>S2 loops and baselines</td><td>A100 80GB, HF Jobs</td><td>≈ 34 min</td><td>≈ $1.5</td></tr>
+    <tr><td>S3 learned correction</td><td>A100 80GB, HF Jobs</td><td>86 min</td><td>≈ $3.6</td></tr>
+    <tr><td>S4 Turbo re-check</td><td>A100 80GB, Modal (after one cancelled HF run)</td><td>≈ 40 min + 25 min lost</td><td>≈ $3</td></tr>
+    <tr><td>S5 gated looping</td><td>A100 80GB, Modal</td><td>≈ 30 min</td><td>≈ $1.5–2</td></tr>
+  </tbody></table></div>
+  <p style="font-size:13.5px;color:var(--muted);margin-top:8px">Costs are runtime × list price, plus roughly $1 of smoke tests; not billing records. A phase-3 job that kept its state only in memory had to be rerun from scratch after a cancellation, which is why later scripts save partial results after every phase.</p>
+</section>
+
+<section id="repro">
+  <div class="sid">REPRODUCE</div><h2>Repo layout</h2>
+<pre class="code">looprecover/
+  scripts/   s1_sensitivity.py  s2_loop.py  s3_correct.py  s4_diag.py  s5_gated.py  modal_s4.py  modal_s5.py
+  results/   s1..s5 JSON (per-block error, LPIPS, per-step metrics, gate tables, bootstrap CIs)
+  docs/      diagrams (Excalidraw + PNG), samples
+# one A100 80GB per run
+hf jobs uv run --flavor a100-large --secrets HF_TOKEN scripts/s1_sensitivity.py
+modal run scripts/modal_s5.py</pre>
+  <p>S4 and S5 read BF16 reference images and the S3 adapter from a private dataset repo, set with <span class="mono">RESULT_REPO</span>. Related work: SVDQuant, ConvRot and DiTAS for 4-bit diffusion transformers. None were reproduced or compared here.</p>
+</section>
+</main>
+<footer><div class="wrap">Krea 2 Raw and Turbo, simulated INT4. All numbers come from the JSON results in the repo.</div></footer>
+
+<script>
+const DATA = {"s1":{"turbo_int4":[0.1237,0.1364,0.1481,0.1515,0.1534,0.155,0.1582,0.1593,0.1766,0.1832,0.1505,0.1535,0.1778,0.1868,0.207,0.2201,0.2393,0.2685,0.3062,0.3823,0.4062,0.502,0.5441,0.5729,0.6017,0.6408,0.5429,0.3729],"turbo_int8":[0.0328,0.0353,0.0377,0.0387,0.0393,0.0398,0.041,0.0424,0.0449,0.0491,0.0395,0.0395,0.0471,0.0504,0.0573,0.062,0.07,0.0811,0.0951,0.1242,0.135,0.1722,0.1865,0.1967,0.207,0.2212,0.1912,0.1336],"raw_int4":[0.1207,0.1247,0.1361,0.1417,0.1447,0.1492,0.1529,0.1588,0.1669,0.1777,0.1416,0.138,0.1542,0.1597,0.1736,0.1772,0.1981,0.2184,0.2365,0.2902,0.2985,0.3468,0.3821,0.385,0.3864,0.4049,0.3173,0.2701],"raw_int8":[0.0261,0.0268,0.0291,0.0307,0.0316,0.0323,0.0326,0.0336,0.0351,0.0378,0.0299,0.0294,0.0335,0.0356,0.0399,0.0425,0.0489,0.0562,0.0632,0.0801,0.0843,0.1023,0.111,0.1135,0.1145,0.1176,0.0974,0.0856]},"s2_turbo":{"iso":[0.0345,0.0175,0.0162,0.0163,0.0174,0.019,0.0192,0.016,0.0187,0.021,0.0221,0.0221,0.0218,0.0212,0.0182,0.0165,0.0175,0.0171,0.0199,0.0185,0.0182,0.0183,0.016,0.0133,0.0135,0.0138,0.0103,0.0131],"loop1":[0.642,0.215,0.1303,0.1444,0.1515,0.1435,0.1352,0.1394,0.1753,0.19,0.195,0.159,0.1578,0.1465,0.1483,0.1494,0.1381,0.1366,0.1461,0.1559,0.1456,0.1664,0.1471,0.1345,0.1494,0.1449,0.1607,0.7159],"A":{"int4_all":0.1129,"int8_all":0.0125,"mixed_sens8_else4":0.109,"int4_loop2_sens_a1.0":0.3013,"int4_loop2_sens_a0.5":0.2024,"int4_loop3_sens_a1.0":0.4172},"B":{"int4":0.2969,"int4_extra_steps":0.3426,"mixed_sens8":0.2852,"int4_loop2_sens_a1.0":0.5857,"int4_loop2_sens_a0.5":0.4401,"int8":0.0565}},"s2_raw":{"iso":[0.0227,0.007,0.0052,0.0049,0.0047,0.0045,0.0047,0.0048,0.0047,0.0047,0.0046,0.0044,0.0044,0.0043,0.0043,0.0044,0.0046,0.0044,0.0046,0.0051,0.0047,0.0051,0.0061,0.0064,0.0068,0.0084,0.0067,0.0131],"loop1":[0.7479,0.1239,0.0893,0.0895,0.0904,0.0882,0.0893,0.0888,0.0918,0.0949,0.0914,0.0905,0.0896,0.0903,0.0916,0.0915,0.09,0.0899,0.0917,0.0957,0.0907,0.0954,0.1001,0.0942,0.0999,0.1144,0.1185,0.6613],"A":{"int4_all":0.0876,"int8_all":0.0088,"mixed_sens8_else4":0.0862,"int4_loop2_sens_a1.0":0.1767,"int4_loop2_sens_a0.5":0.1185,"int4_loop3_sens_a1.0":0.2794},"B":{"int4":0.1954,"int4_extra_steps":0.1712,"mixed_sens8":0.1993,"int4_loop2_sens_a1.0":0.5596,"int4_loop2_sens_a0.5":0.2488,"int8":0.0571}},"s3_turbo":{"A":{"int4":0.1129,"int4_svd_init":0.1124,"int4_raw_trained_transfer":0.1048,"int4_trained":0.1023},"B":{"int4":0.2969,"int4_svd_init":0.2984,"int4_raw_trained_transfer":0.3057,"int4_trained":0.3412}},"s3_raw":{"A":{"int4":0.0876,"int4_svd_init":0.0861,"int4_trained":0.0482},"B":{"int4":0.1954,"int4_svd_init":0.1747,"int4_trained":0.1647}},"s4":{"lpips_mean":{"int4":0.33680209175993997,"adapter_all":0.32590962822238606,"adapter_seen":0.3269382069508235,"adapter_unseen":0.32693258114159107},"lpips_sem":{"int4":0.026675239820230602,"adapter_all":0.022793344912894344,"adapter_seen":0.024193062068164538,"adapter_unseen":0.025572689395269427},"lat_dist":{"int4":[0.012,0.0316,0.0533,0.0854,0.1361,0.2233,0.3767,0.5375],"adapter_all":[0.0112,0.0284,0.0478,0.0774,0.125,0.2078,0.3562,0.5156],"adapter_seen":[0.0112,0.03,0.0493,0.0799,0.1284,0.2114,0.3604,0.5188],"adapter_unseen":[0.012,0.0296,0.0512,0.0818,0.1309,0.2164,0.3665,0.5253]},"vel_bf16_states":{"int4":[0.1952,0.2218,0.1487,0.1205,0.1043,0.0854,0.078,0.0846],"adapter_all":[0.1837,0.2134,0.1384,0.1096,0.095,0.0776,0.0713,0.0726],"adapter_seen":[0.1837,0.2218,0.1384,0.1205,0.1043,0.0776,0.078,0.0726],"adapter_unseen":[0.1952,0.2134,0.1487,0.1096,0.095,0.0854,0.0713,0.0846]},"vel_own_states":{"int4":[0.1952,0.2118,0.1522,0.1264,0.1045,0.086,0.0765,0.0842],"adapter_all":[0.1837,0.2014,0.1452,0.1148,0.1008,0.0821,0.0714,0.0727],"adapter_seen":[0.1837,0.2036,0.1455,0.1272,0.105,0.0799,0.0777,0.0724],"adapter_unseen":[0.1952,0.2047,0.1524,0.1142,0.0975,0.0872,0.0708,0.0851]}},"s5":{"mean":{"int4":0.33680209175993997,"loop":0.3353867356975873,"rescale":0.33292573628326255},"cmp":{"loop_vs_int4":[-0.0014153560623526573,-0.006266765987190107,0.0034562438183153594],"rescale_vs_int4":[-0.0038763554766774178,-0.009980279727218051,0.00184412890424331],"loop_vs_rescale":[0.0024609994143247604,-0.002562750441332658,0.0077664250663171215],"loop_vs_lora":[0.009477107475201288,-0.009123559777314464,0.02953687029269832],"lora_vs_int4":[-0.010892463537553946,-0.03275092089703928,0.00873421896249056]},"alpha_loop":[[-0.04739728569984436,0.01898306980729103,-0.0039011987391859293,0.007675375323742628,-0.056750908493995667,0.014815118163824081,0.01344075333327055,-0.0469217412173748],[-0.035875093191862106,-0.046392571181058884,0.05669011175632477,-0.00039555548573844135,0.016780301928520203,0.0038098914083093405,0.05998670309782028,-0.005236805882304907],[0.03955618664622307,-0.04561920836567879,0.02231215126812458,0.009010628797113895,-0.020956438034772873,0.036852285265922546,0.0014894192572683096,0.0063673360273242]],"alpha_rescale":[[-0.02921067737042904,-0.0013093152083456516,-0.002209233585745096,-0.04903985932469368,-0.00917428731918335,-0.030992167070508003,0.006773330271244049,-0.050140734761953354],[-0.07713539153337479,-0.03841957077383995,0.05796011537313461,0.003283302066847682,0.03431763872504234,0.0008683016640134156,-0.007155383005738258,-0.04109961539506912],[0.021822279319167137,-0.05970923230051994,0.046197447925806046,0.03951166570186615,-0.017519256100058556,0.026446571573615074,-0.03572627156972885,0.009874293580651283]],"verdict":"INCONCLUSIVE (no significant win over INT4)","repro":0.0,"diag":{"11":{"cos2_loop":0.007,"cos2_rescale":0.0162,"alpha_star_loop":-0.0074,"alpha_star_rescale":-0.0107},"12":{"cos2_loop":0.0076,"cos2_rescale":0.0099,"alpha_star_loop":-0.0084,"alpha_star_rescale":-0.0097},"13":{"cos2_loop":0.0067,"cos2_rescale":0.0128,"alpha_star_loop":-0.0097,"alpha_star_rescale":-0.0114}}},"samples":{"k4":{"bf16":null,"int4":0.424,"adapter":0.452,"loop":0.429,"rescale":0.426},"k2":{"bf16":null,"int4":0.278,"adapter":0.279}}};
+const css = getComputedStyle(document.documentElement), V = n => css.getPropertyValue(n).trim();
+Chart.defaults.font.family = V('--mono'); Chart.defaults.font.size = 12; Chart.defaults.color = V('--muted');
+Chart.defaults.animation = false; Chart.defaults.maintainAspectRatio = false;
+const GRID = { color: '#e6ebf2' };
+const blocks = Array.from({length: 28}, (_, i) => i);
+const line = (label, data, color, dash) => ({ label, data, borderColor: color, backgroundColor: color, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, borderDash: dash ? [6, 4] : [], tension: 0.15 });
+const axis = (title, extra) => Object.assign({ title: { display: !!title, text: title }, grid: GRID }, extra || {});
+const mk = (id, cfg) => new Chart(document.getElementById(id), cfg);
+const T = V('--turbo'), R = V('--raw');
+const hideLegend = { legend: { display: false } };
+const f3 = x => x.toFixed(3);
+
+mk('c_s1', { type: 'line', data: { labels: blocks, datasets: [
+  line('Turbo INT4', DATA.s1.turbo_int4, T), line('Raw INT4', DATA.s1.raw_int4, R),
+  line('Turbo INT8', DATA.s1.turbo_int8, T, true), line('Raw INT8', DATA.s1.raw_int8, R, true)] },
+  options: { plugins: hideLegend, interaction: { mode: 'index', intersect: false }, scales: { x: axis('block index'), y: axis('mean relative error E_l', { beginAtZero: true }) } } });
+
+mk('c_iso', { type: 'line', data: { labels: blocks, datasets: [line('Turbo', DATA.s2_turbo.iso, T), line('Raw', DATA.s2_raw.iso, R)] },
+  options: { plugins: { legend: { labels: { boxWidth: 14 } } }, interaction: { mode: 'index', intersect: false }, scales: { x: axis('block quantized'), y: axis('output error', { beginAtZero: true }) } } });
+mk('c_loop1', { type: 'line', data: { labels: blocks, datasets: [line('Turbo', DATA.s2_turbo.loop1, T), line('Raw', DATA.s2_raw.loop1, R)] },
+  options: { plugins: { legend: { labels: { boxWidth: 14 } } }, interaction: { mode: 'index', intersect: false }, scales: { x: axis('block looped'), y: axis('output error', { beginAtZero: true }) } } });
+
+const s2keys = [['int4', 'INT4'], ['int4_extra_steps', '+ extra steps'], ['mixed_sens8', 'INT8 on 21–26'], ['int4_loop2_sens_a0.5', 'loop ×2, a=0.5'], ['int4_loop2_sens_a1.0', 'loop ×2, a=1.0'], ['int8', 'INT8']];
+const bar = (label, data, color) => ({ label, data, backgroundColor: color, borderRadius: 3 });
+mk('c_s2b', { type: 'bar', data: { labels: s2keys.map(k => k[1]), datasets: [bar('Turbo', s2keys.map(k => DATA.s2_turbo.B[k[0]]), T), bar('Raw', s2keys.map(k => DATA.s2_raw.B[k[0]]), R)] },
+  options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + f3(c.parsed.y) } } }, scales: { x: { grid: { display: false } }, y: axis('LPIPS to BF16', { beginAtZero: true }) } } });
+
+const s3cats = ['plain INT4', 'SVD init', 'Raw-trained → Turbo', 'trained'];
+const pick = (m, key, i) => { const k = ['int4', 'int4_svd_init', 'int4_raw_trained_transfer', 'int4_trained'][i]; return DATA['s3_' + m][key][k] ?? null; };
+const s3ds = key => [bar('Raw', [0, 1, 2, 3].map(i => pick('raw', key, i)), R), bar('Turbo', [0, 1, 2, 3].map(i => pick('turbo', key, i)), T)];
+mk('c_s3a', { type: 'bar', data: { labels: s3cats, datasets: s3ds('A') }, options: { plugins: { legend: { labels: { boxWidth: 14 } } }, scales: { x: { grid: { display: false } }, y: axis('output error', { beginAtZero: true }) } } });
+mk('c_s3b', { type: 'bar', data: { labels: s3cats, datasets: s3ds('B') }, options: { plugins: { legend: { labels: { boxWidth: 14 } } }, scales: { x: { grid: { display: false } }, y: axis('LPIPS to BF16', { beginAtZero: true }) } } });
+
+const cond = [['int4', 'INT4', '#64748b'], ['adapter_all', 'adapter, all steps', T], ['adapter_seen', 'trained steps only', V('--accent')], ['adapter_unseen', 'untrained steps only', R]];
+const steps = [0, 1, 2, 3, 4, 5, 6, 7];
+const s4chart = (id, key, ytitle) => mk(id, { type: 'line', data: { labels: steps, datasets: cond.map(c => line(c[1], DATA.s4[key][c[0]], c[2])) },
+  options: { plugins: { legend: { labels: { boxWidth: 14, font: { size: 11 } } } }, interaction: { mode: 'index', intersect: false }, scales: { x: axis('denoising step'), y: axis(ytitle, { beginAtZero: true }) } } });
+s4chart('c_s4v', 'vel_bf16_states', 'relative velocity error'); s4chart('c_s4l', 'lat_dist', 'relative latent distance');
+
+/* S5 forest plot */
+(function () {
+  const rows = [['Gated loop vs INT4', 'loop_vs_int4'], ['No-loop control vs INT4', 'rescale_vs_int4'], ['Gated loop vs no-loop control', 'loop_vs_rescale'], ['Gated loop vs rank-32 correction', 'loop_vs_lora'], ['Rank-32 correction vs INT4 (S4)', 'lora_vs_int4']];
+  const W = 960, left = 290, right = 120, rh = 46, top = 34, lo = -0.04, hi = 0.04, H = top + rows.length * rh + 34;
+  const x = v => left + (v - lo) / (hi - lo) * (W - left - right);
+  let s = `<svg class="forest" viewBox="0 0 ${W} ${H}" width="100%" style="min-width:640px" role="img" aria-label="Forest plot of paired LPIPS differences with 95% confidence intervals">`;
+  for (let t = -0.04; t <= 0.0401; t += 0.02) s += `<line x1="${x(t)}" y1="${top - 10}" x2="${x(t)}" y2="${H - 30}" stroke="${t === 0 ? V('--ink') : '#e6ebf2'}" stroke-width="${t === 0 ? 1.5 : 1}"/><text class="mut" x="${x(t)}" y="${H - 10}" text-anchor="middle">${t > 0 ? '+' : ''}${t.toFixed(2)}</text>`;
+  s += `<text class="mut" x="${x(0) - 8}" y="16" text-anchor="end">first method better</text><text class="mut" x="${x(0) + 8}" y="16">first method worse</text>`;
+  rows.forEach((r, i) => { const [m, a, b] = DATA.s5.cmp[r[1]], y = top + i * rh + rh / 2;
+    s += `<text x="0" y="${y + 4}">${r[0]}</text><line x1="${x(a)}" y1="${y}" x2="${x(b)}" y2="${y}" stroke="${V('--accent')}" stroke-width="3"/><circle cx="${x(m)}" cy="${y}" r="5.5" fill="${V('--ink')}"/>`
+       + `<text class="mut" x="${W}" y="${y + 4}" text-anchor="end">${m > 0 ? '+' : ''}${m.toFixed(4)}</text>`; });
+  document.getElementById('forest').innerHTML = s + '</svg>';
+})();
+
+/* S5 tables */
+(function () {
+  const m = DATA.s5.mean, c = DATA.s5.cmp, sg = x => (x > 0 ? '+' : '') + x.toFixed(4);
+  const row = (n, k, cm) => `<tr><td>${n}</td><td>${m[k].toFixed(4)}</td><td>${cm ? sg(cm[0]) : '–'}</td><td>${cm ? '[' + sg(cm[1]) + ', ' + sg(cm[2]) + ']' : '–'}</td></tr>`;
+  document.getElementById('s5tab').innerHTML = row('INT4', 'int4') + row('Gated loop (24 params)', 'loop', c.loop_vs_int4) + row('No-loop control (24 params)', 'rescale', c.rescale_vs_int4);
+  document.getElementById('s5diag').innerHTML = Object.entries(DATA.s5.diag).map(([l, d]) => `<tr><td>${l}</td><td>${d.cos2_loop.toFixed(4)}</td><td>${d.cos2_rescale.toFixed(4)}</td><td>${d.alpha_star_loop.toFixed(3)}</td><td>${d.alpha_star_rescale.toFixed(3)}</td></tr>`).join('');
+  const heat = (el, A) => { el.innerHTML = '<thead><tr><th>block</th>' + steps.map(s => `<th>t${s}</th>`).join('') + '</tr></thead><tbody>' + A.map((r, i) => `<tr><td>${11 + i}</td>` + r.map(v => {
+    const t = Math.min(1, Math.abs(v) / 0.08), col = v >= 0 ? `rgba(15,118,110,${(t * .55).toFixed(2)})` : `rgba(185,28,28,${(t * .55).toFixed(2)})`;
+    return `<td style="background:${col};text-align:center;padding:8px 4px">${v >= 0 ? '+' : ''}${v.toFixed(3)}</td>`; }).join('') + '</tr>').join('') + '</tbody>'; };
+  heat(document.getElementById('g_loop'), DATA.s5.alpha_loop); heat(document.getElementById('g_resc'), DATA.s5.alpha_rescale);
+})();
+
+/* samples */
+(function () {
+  const S = DATA.samples.k4, items = [['s4_bf16_4.jpg', 'BF16', 'reference'], ['s4_int4_4.jpg', 'INT4', 'LPIPS ' + S.int4], ['s4_adapter_all_4.jpg', 'INT4 + rank-32 correction', 'LPIPS ' + S.adapter],
+    ['s5_loop_4.jpg', 'INT4 + gated loop', 'LPIPS ' + S.loop], ['s5_rescale_4.jpg', 'INT4 + no-loop control', 'LPIPS ' + S.rescale]];
+  document.getElementById('samp4').innerHTML = items.map(i => `<figure><img src="${i[0]}" alt="${i[1]} render of the ramen stall prompt" width="384" height="384"><figcaption>${i[1]}<span>${i[2]}</span></figcaption></figure>`).join('');
+})();
+</script>
+</body>
+</html>
