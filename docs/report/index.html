@@ -86,7 +86,7 @@ footer{padding:36px 0 60px;color:var(--muted);font-size:14px;border-top:1px soli
 <section id="answer" style="padding-top:8px">
   <div class="verdict">
     <h2>Looping does not recover INT4 loss. Most of the loss sits in a few conditioning layers.</h2>
-    <p style="margin:0">Naive looping makes images worse. A gated loop with 24 trained parameters is no better than plain INT4 and no better than a control that never loops. Later experiments (S6–S9) found where the damage actually is: the text and timestep conditioning layers, only 5% of the weights. Keeping them at INT8 (+0.21 bits per weight) cuts Turbo's LPIPS from 0.337 to 0.234, far more than any correction we trained. The earlier learned correction appears to have been patching that damage: it hurts once those layers are protected, and retraining it on the corrected baseline gains only −0.004 LPIPS (95% CI [−0.028, +0.021]), inside the noise.</p>
+    <p style="margin:0">Naive looping makes images worse. A gated loop with 24 trained parameters is no better than plain INT4 and no better than a control that never loops. Later experiments (S6–S9) found where the damage actually is: the text and timestep conditioning layers, only 5% of the weights. Keeping them at INT8 (+0.21 bits per weight) cuts Turbo's LPIPS from 0.337 to 0.234, far more than any correction we trained. The earlier learned correction appears to have been patching that damage: it hurts once those layers are protected, and retraining it on the corrected baseline gains only −0.004 LPIPS (95% CI [−0.028, +0.021]), inside the noise. Two caveats from the last round: real quantized Krea 2 checkpoints already keep these layers in BF16, so this is a correction of our baseline, not a new technique; and on a second model (Ideogram 4.6 dev) the damage is in the blocks instead, so the finding is model-specific.</p>
   </div>
   <div class="tiles">
     <div class="tile bad"><div class="n">0.195 → 0.560</div><div class="l">Raw LPIPS to BF16 when blocks 21–26 are looped twice (a = 1.0). Lower is better.</div></div>
@@ -253,21 +253,36 @@ verdict rule (pre-registered): SUPPORT if LPIPS &lt;= 0.310 and loop beats INT4 
     <tr><td>unconditional</td><td>0.061</td><td>0.047</td><td>41%</td></tr>
     <tr><td>guided (scale 3.5)</td><td>0.106</td><td>0.088</td><td>32%</td></tr>
   </tbody></table></div>
-  <div class="take"><b>Raw gains about 4× more from the adapter than Turbo, but the same caveat applies.</b> This is on the all-INT4 baseline, where the adapter may be patching non-block damage. Guidance doubles the error yet leaves the adapter's recovery near 30%, so guidance does not explain the Raw/Turbo difference. Whether the asymmetry survives a corrected baseline is untested (S12).</div>
+  <div class="take"><b>Raw gains about 4× more from the adapter than Turbo, but the same caveat applies.</b> This is on the all-INT4 baseline, where the adapter may be patching non-block damage. Guidance doubles the error yet leaves the adapter's recovery near 30%, so guidance does not explain the Raw/Turbo difference. Whether it survives a corrected baseline is tested in S12 below.</div>
 
   <h3>Cheap velocity calibration does not help (S7)</h3>
   <p>A closed-form per-timestep scale (and bias) on the velocity explains only 2.0–2.9% of the held-out squared error. LPIPS over 24 pairs: scale only +0.0004, scale and bias −0.0026 (no CIs computed). The per-channel variant was cut short by a lost client connection, so it has replay numbers but no LPIPS.</p>
+
+  <h3>Raw on the corrected baseline, a stronger quantizer, and a second model (S12–S14)</h3>
+  <div class="scroll"><table><thead><tr><th>Run (A100 80GB, 24 pairs)</th><th>Condition</th><th>LPIPS</th><th>Δ (95% CI)</th><th>Pairs improved</th></tr></thead><tbody>
+    <tr><td rowspan="4">S12 Raw</td><td style="text-align:left">all INT4</td><td>0.317</td><td>–</td><td>–</td></tr>
+    <tr><td>blocks INT4, non-block INT8</td><td>0.230</td><td>−0.087 [−0.124, −0.050] vs all INT4</td><td>–</td></tr>
+    <tr><td>+ S3 adapter</td><td>0.193</td><td>−0.038 [−0.086, +0.021] vs non-block INT8</td><td>15 / 24</td></tr>
+    <tr><td>all INT4 + adapter</td><td>0.275</td><td>−0.042 [−0.082, −0.005] vs all INT4</td><td>14 / 24</td></tr>
+    <tr><td rowspan="2">S13 Turbo, blocks only</td><td style="text-align:left">RTN blocks INT4</td><td>0.226</td><td>–</td><td>–</td></tr>
+    <tr><td>GPTQ-style blocks INT4</td><td>0.199</td><td>−0.026 [−0.053, +0.002] vs RTN</td><td>18 / 24</td></tr>
+    <tr><td rowspan="4">S14 Ideogram 4.6 dev</td><td style="text-align:left">all INT4</td><td>0.358</td><td>–</td><td>–</td></tr>
+    <tr><td>blocks INT4, non-block BF16</td><td>0.356</td><td>−0.002 [−0.025, +0.019]</td><td>13 / 24</td></tr>
+    <tr><td>blocks INT4, non-block INT8</td><td>0.356</td><td>−0.002 [−0.026, +0.019]</td><td>13 / 24</td></tr>
+    <tr><td>blocks BF16, non-block INT4</td><td>0.149</td><td>−0.209 [−0.274, −0.159]</td><td>23 / 24</td></tr>
+  </tbody></table></div>
+  <div class="take"><b>The conditioning-layer story is Krea-specific.</b> On Raw the non-block fix works as on Turbo, and the adapter's extra gain on the corrected baseline (−0.038) is larger than Turbo's (−0.004) but its interval crosses zero, so the asymmetry is not established. A GPTQ-style quantizer on the blocks cuts replay error 0.124 → 0.101 and LPIPS by 0.026, a borderline gain; it is a simulation, not a kernel. On Ideogram 4.6 dev (9.3B, 12 steps, no guidance, non-block weights only 3.2%) protecting the non-block layers does nothing, and the damage sits in the 34 blocks: quantizing only non-block layers costs 0.149, only blocks costs 0.356. Real Krea 2 INT4 checkpoints already keep the non-block layers in BF16/F32 (we read their safetensors headers), so "protect the non-block layers" is standard practice, not a new result.</div>
 </section>
 
 <section id="todo">
   <style>#todo td,#todo th{text-align:left;vertical-align:top}#todo td:first-child{min-width:190px}#todo td:nth-child(2){min-width:260px}#todo td:nth-child(3){min-width:200px}</style>
   <div class="sid">STATUS</div><h2>What is left to run</h2>
   <div class="scroll"><table><thead><tr><th>Run</th><th>Question</th><th>State</th><th>Est. cost</th></tr></thead><tbody>
-    <tr><td><b>S12</b> Raw on the corrected baseline</td><td>Does the Raw/Turbo asymmetry survive? INT4 vs non-block INT8, with and without adapter, 24 pairs</td><td>Not written</td><td>≈ $2 (+ $2 if Raw is retrained)</td></tr>
-    <tr><td>Real quantizers</td><td>Does "keep 5% at INT8" still matter on top of SVDQuant, GPTQ or AWQ?</td><td>Not scheduled</td><td>unknown</td></tr>
-    <tr><td>Robustness</td><td>More seeds, CLIP-style metric, real memory and speed, a second model family</td><td>Not scheduled</td><td>unknown</td></tr>
+    <tr><td>Real kernels</td><td>SVDQuant / nunchaku, real memory and speed. Needs a third-party runtime we have not reviewed</td><td>Not scheduled</td><td>unknown</td></tr>
+    <tr><td>Ideogram follow-ups</td><td>Does GPTQ or a correction help where the damage is in the blocks (S14)?</td><td>Not scheduled</td><td>≈ $4</td></tr>
+    <tr><td>Robustness</td><td>More seeds, CLIP-style metric, channel-wise affine LPIPS</td><td>Not scheduled</td><td>≈ $3–6</td></tr>
   </tbody></table></div>
-  <p style="font-size:13.5px;color:var(--muted);margin-top:8px">S10 and S11 are done (see above). Launch pattern for the rest: <span class="mono">SCRIPT=&lt;script&gt;.py modal run --detach scripts/modal_run.py</span>; add <span class="mono">SMOKE=1 WAIT=1</span> for a logged smoke test.</p>
+  <p style="font-size:13.5px;color:var(--muted);margin-top:8px">S10–S14 are done (see above). Launch pattern for the rest: <span class="mono">SCRIPT=&lt;script&gt;.py modal run --detach scripts/modal_run.py</span>; add <span class="mono">SMOKE=1 WAIT=1</span> for a logged smoke test.</p>
 </section>
 
 <section id="samples">
@@ -291,7 +306,8 @@ verdict rule (pre-registered): SUPPORT if LPIPS &lt;= 0.310 and loop beats INT4 
     <li><b>One gate design.</b> S5 rules out a 24-parameter scalar gate on blocks 11–13. A gate conditioned on the hidden state, other blocks or longer training are untested.</li>
     <li><b>Small samples.</b> Turbo conclusions use 24 pairs; Raw LPIPS in S2 and S3 uses only 2 prompts. One seed throughout, so seed-to-seed spread is unknown.</li>
     <li><b>One correction recipe.</b> S10 tried a single recipe (rank 32, 300 iterations, 32 prompts). It says nothing about much larger or differently designed corrections.</li>
-    <li><b>Baseline caveat.</b> The all-INT4 baseline quantizes embedding, timestep and text-fusion layers that real quantizers may keep at higher precision. We did not verify what SVDQuant, GPTQ or AWQ do here, so the "5% at INT8" result is not yet shown to be new.</li>
+    <li><b>Baseline caveat.</b> The all-INT4 baseline quantizes embedding, timestep and text-fusion layers. Safetensors headers of two community Krea 2 quantized checkpoints show those layers stay in BF16/F32, so the "5% at INT8" result is standard practice. The GPTQ-style run (S13) is a simulation with 48 calibration samples, and we did not run the third-party nunchaku runtime.</li>
+    <li><b>Two models.</b> Krea 2 and Ideogram 4.6 dev disagree on where the damage is. Single seed, plain prompts (no magic-prompt upsampling) for Ideogram, which is under a non-commercial license; only metrics are published.</li>
     <li><b>Not recurrent.</b> The S3 correction is an additive low-rank residual, not a repeated block, so it says nothing in favor of looping.</li>
     <li><b>One metric family.</b> LPIPS and output error only. No prompt-alignment score and no human preference check.</li>
   </ul>
@@ -303,6 +319,7 @@ verdict rule (pre-registered): SUPPORT if LPIPS &lt;= 0.310 and loop beats INT4 
     <tr><td>S4 Turbo re-check</td><td>A100 80GB, Modal (after one cancelled HF run)</td><td>≈ 40 min + 25 min lost</td><td>≈ $3</td></tr>
     <tr><td>S5 gated looping</td><td>A100 80GB, Modal</td><td>≈ 30 min</td><td>≈ $1.5–2</td></tr>
     <tr><td>S6–S11 damage analysis, Raw, retrain</td><td>A100 80GB, Modal</td><td>≈ 3.5 h in total, incl. reruns</td><td>≈ $11, of which ≈ $2.5 lost to disconnects and a preemption</td></tr>
+    <tr><td>S12 Raw, S13 GPTQ, S14 Ideogram</td><td>A100 80GB, Modal</td><td>≈ 2.5 h in total, incl. one preemption restart</td><td>≈ $7–8</td></tr>
   </tbody></table></div>
   <p style="font-size:13.5px;color:var(--muted);margin-top:8px">Costs are runtime × list price, plus roughly $1 of smoke tests; not billing records. A phase-3 job that kept its state only in memory had to be rerun from scratch after a cancellation, which is why later scripts save partial results after every phase.</p>
 </section>

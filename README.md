@@ -20,6 +20,9 @@ Tested on Krea 2 (12B DiT), Raw and Turbo checkpoints. Short answer: **no eviden
 | S9 | Which non-block group matters? Is INT8 enough? Does the old adapter still help? | Non-block INT8 (4.21 bits) LPIPS 0.234 vs BF16 0.226. Text path and timestep path carry the damage, image in/out does not. Old adapter on the corrected baseline is worse (+0.034 [+0.011, +0.054]) |
 | S10 | Retrain the rank-32 correction on blocks INT4 / non-block INT8 | LPIPS 0.2341 -> 0.2303, -0.0038 [-0.028, +0.021], 13/24; replay error -4%. Below the 0.010 stop bar, so the correction line stops |
 | S11 | Which non-block group matters? (replay, 4 prompts) | Restoring `text_fusion.projector` (12 weights) 0.1726 -> 0.1436, `time_embed` 0.163, `img_in` 0.164, the rest ~0.171; no single group restores the gap (all non-block BF16: 0.1239) |
+| S12 | Raw on the corrected baseline (24 pairs, A100-80GB) | Non-block INT8 fixes Raw too: LPIPS 0.317 -> 0.230 (-0.087 [-0.124, -0.050]). Adapter on top: 0.230 -> 0.193, -0.038 [-0.086, +0.021], 15/24, not distinguishable from noise. Turbo's same test was -0.004 |
+| S13 | Stronger quantizer: GPTQ-style (Hessian, W4 g64, sequential, blocks only), Turbo, 24 pairs | LPIPS 0.226 (RTN blocks) -> 0.199 (GPTQ blocks), -0.026 [-0.053, +0.002], 18/24. Replay error 0.124 -> 0.101. Simulated, not a kernel; CI touches zero |
+| S14 | Second model: Ideogram 4.6 dev (9.3B DiT, 12 steps, no CFG), 24 pairs | Different from Krea. All-INT4 0.358; keeping non-block layers at BF16 or INT8 changes nothing (0.356, -0.002 [-0.025, +0.019]). Blocks BF16 + non-block INT4 gives 0.149. Damage is in the blocks, not the conditioning layers |
 
 ![variants](docs/diagrams/02-variants.png)
 
@@ -66,21 +69,26 @@ Turbo, 24 pairs, LPIPS to BF16, single seed, A100 80GB (Modal). "Non-block" = ev
 
 Block and non-block damage is not additive in LPIPS. Retraining the correction on the corrected baseline (S10) gives -0.004 [-0.028, +0.021]. The old adapter was trained while non-block layers were INT4, so it appears to have patched that damage. Nominal bits exclude quantization metadata.
 
+## Real quantizers, and what the checkpoints show
+
+Safetensors headers of community Krea 2 quantized checkpoints (ModelsLab SVDQuant-Nunchaku, LAXMAYDAY ConvRot-mixed) keep every non-block layer (`img_in`, `final_layer`, `time_embed`, `text_fusion` incl. the projector) in BF16/F32; integers appear only in blocks. So "keep the ~5% non-block layers at higher precision" is standard practice, not a new result. Our S6-S9 all-INT4 baseline was an unusually harsh stress test, and the corrected baseline is blocks-INT4 / non-block high precision (LPIPS 0.226-0.234 on Turbo). We did not run the third-party nunchaku runtime.
+
 ## Still to run
 
 | Run | Question | State | Est. cost |
 |---|---|---|---|
-| S12 | Does the Raw/Turbo asymmetry survive a corrected baseline? (INT4 vs non-block INT8, +/- adapter, 24 pairs) | In progress | ~$2 (+$2 if Raw is retrained) |
-| Stronger quantizer | Does "keep non-block layers at INT8" still matter on top of a calibrated quantizer (GPTQ-style)? | In progress | ~$3 |
-| Real kernels | SVDQuant / nunchaku, real memory and speed | Not scheduled | unknown |
-| Robustness | More seeds, CLIP-style metric, a second model family | Not scheduled | unknown |
+| Real kernels | SVDQuant / nunchaku, real memory and speed | Not scheduled (third-party runtime, unreviewed) | unknown |
+| Robustness | More seeds, CLIP-style metric, channel-wise affine LPIPS | Not scheduled | ~$3-6 |
+| Ideogram adapter / GPTQ | Does a correction or GPTQ help where the damage is in blocks (S14)? | Not scheduled | ~$4 |
 
-Launch pattern: `SCRIPT=<script>.py modal run --detach scripts/modal_run.py` (spawn mode, survives a closed terminal). `WAIT=1` streams logs, `SMOKE=1` runs a tiny version, `RESUME=1` reuses saved partials (S8, S9, S10).
+Launch pattern: `SCRIPT=<script>.py modal run --detach scripts/modal_run.py` (spawn mode, survives a closed terminal). `WAIT=1` streams logs, `SMOKE=1` runs a tiny version, `RESUME=1` reuses saved partials (S8, S9, S10). S12-S14 have no resume, a Modal preemption restarts them.
 
 ## Caveats
 
 - INT4 is simulated (fake-quant, RTN, group size 64). No SVDQuant / ConvRot / DiTAS baseline, no real INT4 kernels, no memory or speed measurement.
-- The all-INT4 baseline quantizes embedding, timestep and text-fusion layers. Real quantizers may already keep those at higher precision; we did not check, so "5% at INT8" is not shown to be new.
+- The all-INT4 baseline quantizes embedding, timestep and text-fusion layers. Real Krea 2 quantized checkpoints keep those at BF16/F32 (headers checked), so "5% at INT8" is standard practice, not new.
+- S14 contradicts the "damage is in the conditioning layers" reading as a general statement: it holds for Krea 2, not for Ideogram 4.6 dev (non-block weights are 3.2% there). Two models, single seed, plain prompts without Ideogram's magic-prompt upsampling.
+- S13 is a GPTQ-style simulation (48 calibration samples, fake-quant), not a real quantizer or kernel.
 - Turbo and Raw (S8) conclusions use 24 pairs; Raw LPIPS in S2/S3 uses 2 prompts. Single seed throughout.
 - One gate design was tested (24 parameters, scalar per block and step). It does not rule out other gates.
 - The correction in S3 is an additive low-rank residual, not a recurrent block.
@@ -89,13 +97,13 @@ Launch pattern: `SCRIPT=<script>.py modal run --detach scripts/modal_run.py` (sp
 
 ```
 scripts/   s1_sensitivity.py  s2_loop.py  s3_correct.py  s4_diag.py  s5_gated.py  modal_s4.py  modal_s5.py
-           lr_common.py  s6_diag.py  s7_affine.py  s8_raw24.py  s9_cond.py  s10_retrain.py  modal_run.py
-results/   s1..s10 JSON outputs (per-block error, LPIPS, per-timestep metrics, gate tables, CIs)
+           lr_common.py  s6_diag.py  s7_affine.py  s8_raw24.py  s9_cond.py  s10_retrain.py  s12_raw_corr.py  s13_gptq.py  s14_ideogram.py  modal_run.py
+results/   s1..s14 JSON outputs (per-block error, LPIPS, per-timestep metrics, gate tables, CIs)
 docs/diagrams/  Excalidraw sources and PNG renders
 docs/samples/   small JPEG samples (BF16 / INT4 / corrected), 384 px
 ```
 
-Scripts are single-file `uv` scripts (PEP 723 header). GPU runs used one A100 80GB via Hugging Face Jobs (S1-S3) and Modal (S4-S9):
+Scripts are single-file `uv` scripts (PEP 723 header). GPU runs used one A100 80GB via Hugging Face Jobs (S1-S3) and Modal (S4-S14):
 `hf jobs uv run --flavor a100-large --secrets HF_TOKEN scripts/s1_sensitivity.py` or `modal run scripts/modal_s5.py`.
 S4 and S5 read BF16 reference images and S3 adapters from a private HF dataset repo; point `RESULT_REPO` at your own.
 
