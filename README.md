@@ -1,7 +1,7 @@
 # looprecover
 
 Can repeating (or correcting) a quantized transformer block recover what INT4 quantization removes?
-Tested on Krea 2 (12B DiT), Raw and Turbo checkpoints. Short answer: **no evidence for looping. Most of the simulated-INT4 loss sits in a few conditioning layers (5% of weights); keeping those at INT8 beats any correction we trained.**
+Tested on Krea 2 (12B DiT), Raw and Turbo checkpoints. Short answer: **no evidence for looping. Most of the simulated-INT4 loss sits in a few conditioning layers (5% of weights); keeping those at INT8 beats any correction we trained, and retraining the correction on that corrected baseline gains nothing measurable.**
 
 ![experiment arc](docs/diagrams/01-experiment-arc.png)
 
@@ -18,6 +18,8 @@ Tested on Krea 2 (12B DiT), Raw and Turbo checkpoints. Short answer: **no eviden
 | S7 | Closed-form per-timestep affine velocity calibration | Explains 2-3% of held-out squared error; LPIPS +0.0004 (scale), -0.0026 (scale+bias). No help. Channel-wise LPIPS not run |
 | S8 | Raw, 24 pairs, all-INT4 baseline | Adapter LPIPS 0.317 -> 0.275 (-0.042 [-0.082, -0.005], 14/24). Guidance doubles error, adapter recovery ~30% with or without guidance |
 | S9 | Which non-block group matters? Is INT8 enough? Does the old adapter still help? | Non-block INT8 (4.21 bits) LPIPS 0.234 vs BF16 0.226. Text path and timestep path carry the damage, image in/out does not. Old adapter on the corrected baseline is worse (+0.034 [+0.011, +0.054]) |
+| S10 | Retrain the rank-32 correction on blocks INT4 / non-block INT8 | LPIPS 0.2341 -> 0.2303, -0.0038 [-0.028, +0.021], 13/24; replay error -4%. Below the 0.010 stop bar, so the correction line stops |
+| S11 | Which non-block group matters? (replay, 4 prompts) | Restoring `text_fusion.projector` (12 weights) 0.1726 -> 0.1436, `time_embed` 0.163, `img_in` 0.164, the rest ~0.171; no single group restores the gap (all non-block BF16: 0.1239) |
 
 ![variants](docs/diagrams/02-variants.png)
 
@@ -62,20 +64,18 @@ Turbo, 24 pairs, LPIPS to BF16, single seed, A100 80GB (Modal). "Non-block" = ev
 | `text_fusion.projector` (12 weights) at INT8 | 4.00 | 0.274 | -0.063 [-0.112, -0.017] | 20/24 |
 | Non-block BF16 + old S3 adapter | 4.62 | 0.260 | -0.077 vs INT4; **+0.034 [+0.011, +0.054] vs non-block BF16** | 18/24 |
 
-Block and non-block damage is not additive in LPIPS. The old adapter was trained while non-block layers were INT4, so it appears to have patched that damage. Nominal bits exclude quantization metadata.
+Block and non-block damage is not additive in LPIPS. Retraining the correction on the corrected baseline (S10) gives -0.004 [-0.028, +0.021]. The old adapter was trained while non-block layers were INT4, so it appears to have patched that damage. Nominal bits exclude quantization metadata.
 
 ## Still to run
 
 | Run | Question | State | Est. cost |
 |---|---|---|---|
-| S10 | Retrain the rank-32 correction on the corrected baseline (blocks INT4, non-block INT8), Turbo, 24 pairs. Stop the correction line if the gain is under 0.010 LPIPS | `scripts/s10_retrain.py` written and smoke-tested. **Blocked: Modal workspace spend limit reached.** | ~$2-2.5 |
-| S11 | Which non-block group carries the damage (txt_in, text_fusion blocks, projector, time_embed, time_mod_proj, img_in, final_layer)? Replay only | Same job as S10 | ~$0.5 more |
-| S12 | Does the Raw/Turbo asymmetry survive a corrected baseline? (INT4 vs non-block INT8, +/- adapter, 24 pairs) | Not written | ~$2 (+$2 if Raw is retrained) |
-| Real quantizers | Does "keep 5% at INT8" matter on top of SVDQuant / GPTQ / AWQ? | Not scheduled | unknown |
-| Robustness | More seeds, CLIP-style metric, real memory and speed, a second model family | Not scheduled | unknown |
+| S12 | Does the Raw/Turbo asymmetry survive a corrected baseline? (INT4 vs non-block INT8, +/- adapter, 24 pairs) | In progress | ~$2 (+$2 if Raw is retrained) |
+| Stronger quantizer | Does "keep non-block layers at INT8" still matter on top of a calibrated quantizer (GPTQ-style)? | In progress | ~$3 |
+| Real kernels | SVDQuant / nunchaku, real memory and speed | Not scheduled | unknown |
+| Robustness | More seeds, CLIP-style metric, a second model family | Not scheduled | unknown |
 
-To unblock: raise the Modal spend limit, or run on HF Jobs (the shared `lr_common.py` would need inlining into one script). Then:
-`SCRIPT=s10_retrain.py modal run --detach scripts/modal_run.py`. Use `--detach` and the default spawn mode so a closed terminal does not cancel the job; `WAIT=1` streams logs, `SMOKE=1` runs a tiny version, `RESUME=1` reuses saved partials (S8, S9, S10).
+Launch pattern: `SCRIPT=<script>.py modal run --detach scripts/modal_run.py` (spawn mode, survives a closed terminal). `WAIT=1` streams logs, `SMOKE=1` runs a tiny version, `RESUME=1` reuses saved partials (S8, S9, S10).
 
 ## Caveats
 
@@ -90,7 +90,7 @@ To unblock: raise the Modal spend limit, or run on HF Jobs (the shared `lr_commo
 ```
 scripts/   s1_sensitivity.py  s2_loop.py  s3_correct.py  s4_diag.py  s5_gated.py  modal_s4.py  modal_s5.py
            lr_common.py  s6_diag.py  s7_affine.py  s8_raw24.py  s9_cond.py  s10_retrain.py  modal_run.py
-results/   s1..s9 JSON outputs (per-block error, LPIPS, per-timestep metrics, gate tables, CIs)
+results/   s1..s10 JSON outputs (per-block error, LPIPS, per-timestep metrics, gate tables, CIs)
 docs/diagrams/  Excalidraw sources and PNG renders
 docs/samples/   small JPEG samples (BF16 / INT4 / corrected), 384 px
 ```

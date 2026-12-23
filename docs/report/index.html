@@ -79,14 +79,14 @@ footer{padding:36px 0 60px;color:var(--muted);font-size:14px;border-top:1px soli
   <p class="lede">We quantized Krea 2 Raw and Turbo to simulated 4-bit weights and asked whether repeating a block, with or without a learned gate, brings back what quantization removed. It does not. A plain learned correction helps on Raw.</p>
 </div></header>
 <nav class="toc" aria-label="Sections"><div class="wrap">
-  <a href="#answer">Answer</a><a href="#arc">Arc</a><a href="#s1">S1 Map</a><a href="#s2">S2 Loop</a><a href="#s3">S3 Correct</a><a href="#s4">S4 Recheck</a><a href="#s5">S5 Gate</a><a href="#s6">S6–S9 Damage</a><a href="#todo">To run</a><a href="#samples">Samples</a><a href="#limits">Limits</a><a href="#repro">Repro</a>
+  <a href="#answer">Answer</a><a href="#arc">Arc</a><a href="#s1">S1 Map</a><a href="#s2">S2 Loop</a><a href="#s3">S3 Correct</a><a href="#s4">S4 Recheck</a><a href="#s5">S5 Gate</a><a href="#s6">S6–S11 Damage</a><a href="#todo">To run</a><a href="#samples">Samples</a><a href="#limits">Limits</a><a href="#repro">Repro</a>
 </div></nav>
 <main class="wrap">
 
 <section id="answer" style="padding-top:8px">
   <div class="verdict">
     <h2>Looping does not recover INT4 loss. Most of the loss sits in a few conditioning layers.</h2>
-    <p style="margin:0">Naive looping makes images worse. A gated loop with 24 trained parameters is no better than plain INT4 and no better than a control that never loops. Later experiments (S6–S9) found where the damage actually is: the text and timestep conditioning layers, only 5% of the weights. Keeping them at INT8 (+0.21 bits per weight) cuts Turbo's LPIPS from 0.337 to 0.234, far more than any correction we trained. The earlier learned correction appears to have been patching that damage: it hurts once those layers are protected.</p>
+    <p style="margin:0">Naive looping makes images worse. A gated loop with 24 trained parameters is no better than plain INT4 and no better than a control that never loops. Later experiments (S6–S9) found where the damage actually is: the text and timestep conditioning layers, only 5% of the weights. Keeping them at INT8 (+0.21 bits per weight) cuts Turbo's LPIPS from 0.337 to 0.234, far more than any correction we trained. The earlier learned correction appears to have been patching that damage: it hurts once those layers are protected, and retraining it on the corrected baseline gains only −0.004 LPIPS (95% CI [−0.028, +0.021]), inside the noise.</p>
   </div>
   <div class="tiles">
     <div class="tile bad"><div class="n">0.195 → 0.560</div><div class="l">Raw LPIPS to BF16 when blocks 21–26 are looped twice (a = 1.0). Lower is better.</div></div>
@@ -96,8 +96,8 @@ footer{padding:36px 0 60px;color:var(--muted);font-size:14px;border-top:1px soli
 </section>
 
 <section id="arc">
-  <div class="sid">OVERVIEW</div><h2>Nine experiments, one question</h2>
-  <p>Each stage was designed after reading the one before it. The first four tell us where INT4 hurts and what does not fix it. The fifth gives looping its best shot. S6–S9 (tables below, no diagram yet) ask where the loss really comes from. Two more runs, S10 and S11, are written but blocked; see <a href="#todo">what is left</a>.</p>
+  <div class="sid">OVERVIEW</div><h2>Eleven experiments, one question</h2>
+  <p>Each stage was designed after reading the one before it. The first four tell us where INT4 hurts and what does not fix it. The fifth gives looping its best shot. S6–S11 (tables below, no diagram yet) ask where the loss really comes from and whether a correction still helps once that is fixed. See <a href="#todo">what is left</a>.</p>
   <figure><img src="d1.png" alt="Timeline of the five experiments S1 to S5, each with its key numbers and outcome" width="2400" height="1823">
   <figcaption>Experiment arc for S1–S5. Dark boxes hold the headline numbers; the colored box is the outcome. LPIPS is the image distance to the BF16 render.</figcaption></figure>
 </section>
@@ -187,7 +187,7 @@ verdict rule (pre-registered): SUPPORT if LPIPS &lt;= 0.310 and loop beats INT4 
 
 
 <section id="s6">
-  <div class="sid">S6–S9 · WHERE THE LOSS IS</div><h2>The damage sits in the conditioning layers, not in the blocks</h2>
+  <div class="sid">S6–S11 · WHERE THE LOSS IS</div><h2>The damage sits in the conditioning layers, not in the blocks</h2>
   <p>Looping failed, so we asked what INT4 actually breaks. All numbers below are Turbo, simulated INT4 (RTN, group 64), 24 paired renders (12 prompts × 2 seeds), LPIPS to the BF16 image, A100 80GB on Modal. "Non-block" means every Linear outside the 28 transformer blocks: text path, timestep path, image in/out. They hold 5.2% of the weights.</p>
 
   <h3>Why looping fails (S6, BF16 control)</h3>
@@ -216,7 +216,32 @@ verdict rule (pre-registered): SUPPORT if LPIPS &lt;= 0.310 and loop beats INT4 
     <tr><td>All INT4 (S4)</td><td>0.337</td><td>0.326</td><td>−0.011 ± 0.010 (noise)</td></tr>
     <tr><td>Non-block BF16</td><td>0.226</td><td>0.260</td><td><b>+0.034 [+0.011, +0.054]</b>, worse</td></tr>
   </tbody></table></div>
-  <p>The adapter was trained while the non-block layers were INT4, so it learned to patch their damage. With those layers protected it pushes the wrong way. Retraining it on the corrected baseline is the next run (S10, below). Its per-timestep recovery is flat, 11–44% of squared velocity error on both BF16 and INT4 trajectories, so distribution shift is not the issue.</p>
+  <p>The adapter was trained while the non-block layers were INT4, so it learned to patch their damage. With those layers protected it pushes the wrong way. Retraining is tested right below (S10). Its per-timestep recovery is flat, 11–44% of squared velocity error on both BF16 and INT4 trajectories, so distribution shift is not the issue.</p>
+
+  <h3>Retraining the correction on the corrected baseline (S10)</h3>
+  <p>Same recipe as S3 (rank 32, SVD-of-residual init, relative-MSE to the BF16 output, lr 5e-5, gradient checkpointing), but on blocks INT4 with non-block INT8, 32 training prompts × 8 steps, 300 iterations. The stop rule was fixed before the run: gain under 0.010 LPIPS means the correction line stops.</p>
+  <div class="scroll"><table><thead><tr><th>Blocks INT4, non-block INT8 (4.21 bits)</th><th>Replay error (8 prompts)</th><th>LPIPS (24 pairs)</th><th>Δ vs no adapter (95% CI)</th><th>Pairs improved</th></tr></thead><tbody>
+    <tr><td>No adapter</td><td>0.1081</td><td>0.234</td><td>–</td><td>–</td></tr>
+    <tr><td>SVD init only (no training)</td><td>0.1028</td><td>–</td><td>–</td><td>–</td></tr>
+    <tr><td>Retrained adapter</td><td>0.1036</td><td>0.230</td><td>−0.004 [−0.028, +0.021]</td><td>13 / 24</td></tr>
+  </tbody></table></div>
+  <div class="take"><b>The correction line is closed.</b> Training loss halved (0.0102 → 0.0051) but held-out replay error fell only 4%, and LPIPS moved by far less than the 0.010 bar. One recipe, one init and 300 iterations were tried; a much larger or longer run is untested.</div>
+
+  <h3>Which non-block group matters (S11, replay only)</h3>
+  <p>Output error of the Turbo transformer on BF16-trajectory inputs (4 prompts × 8 steps). "Restore" puts one group back to BF16 with everything else INT4; "only INT4" quantizes just that group.</p>
+  <div class="scroll"><table><thead><tr><th>Group</th><th>% of weights</th><th>Restore this group</th><th>Only this group INT4</th></tr></thead><tbody>
+    <tr><td>Reference: all INT4</td><td>100</td><td>0.1726</td><td>–</td></tr>
+    <tr><td><span class="mono">text_fusion.projector</span></td><td>≈ 0 (12 weights)</td><td><b>0.1436</b></td><td>0.1082</td></tr>
+    <tr><td><span class="mono">time_embed</span></td><td>0.31</td><td>0.1630</td><td>0.0801</td></tr>
+    <tr><td><span class="mono">img_in</span></td><td>0.003</td><td>0.1639</td><td>0.0491</td></tr>
+    <tr><td><span class="mono">txt_in</span></td><td>0.42</td><td>0.1707</td><td>0.0316</td></tr>
+    <tr><td><span class="mono">text_fusion.refiner_blocks</span></td><td>1.34</td><td>0.1707</td><td>0.0247</td></tr>
+    <tr><td><span class="mono">final_layer</span></td><td>0.003</td><td>0.1710</td><td>0.0269</td></tr>
+    <tr><td><span class="mono">time_mod_proj</span></td><td>1.77</td><td>0.1715</td><td>0.0277</td></tr>
+    <tr><td><span class="mono">text_fusion.layerwise_blocks</span></td><td>1.34</td><td>0.1765</td><td>0.0314</td></tr>
+    <tr><td>Reference: all non-block BF16</td><td>5.2</td><td>0.1239</td><td>–</td></tr>
+  </tbody></table></div>
+  <div class="take"><b>Read it carefully.</b> No single group restores the whole gap, and the single-group effects do not add up to it, so the damage is spread and interacts. The 12-weight projector gives the biggest single drop; <span class="mono">time_mod_proj</span> holds the most weights and gives almost nothing alone. This is replay error, not LPIPS: <span class="mono">img_in</span> helps a little here yet restoring the image in/out layers did nothing for LPIPS in S9.</div>
 
   <h3>Raw checkpoint, all-INT4 baseline (S8)</h3>
   <div class="scroll"><table><thead><tr><th>Condition</th><th>LPIPS</th><th>Δ vs INT4 (95% CI)</th><th>Pairs improved</th></tr></thead><tbody>
@@ -238,13 +263,11 @@ verdict rule (pre-registered): SUPPORT if LPIPS &lt;= 0.310 and loop beats INT4 
   <style>#todo td,#todo th{text-align:left;vertical-align:top}#todo td:first-child{min-width:190px}#todo td:nth-child(2){min-width:260px}#todo td:nth-child(3){min-width:200px}</style>
   <div class="sid">STATUS</div><h2>What is left to run</h2>
   <div class="scroll"><table><thead><tr><th>Run</th><th>Question</th><th>State</th><th>Est. cost</th></tr></thead><tbody>
-    <tr><td><b>S10</b> retrain correction on corrected baseline</td><td>Does a freshly trained rank-32 correction still help when non-block layers are INT8? Stop the correction line if the gain is under 0.010 LPIPS.</td><td>Script written and smoke-tested (<span class="mono">s10_retrain.py</span>). <b>Blocked</b>: Modal workspace spend limit reached</td><td>≈ $2–2.5</td></tr>
-    <tr><td><b>S11</b> finer conditioning split</td><td>Which non-block group (txt_in, text_fusion blocks, projector, time_embed, time_mod_proj, image layers) carries the damage?</td><td>Same job as S10, same blocker</td><td>≈ $0.5 more</td></tr>
     <tr><td><b>S12</b> Raw on the corrected baseline</td><td>Does the Raw/Turbo asymmetry survive? INT4 vs non-block INT8, with and without adapter, 24 pairs</td><td>Not written</td><td>≈ $2 (+ $2 if Raw is retrained)</td></tr>
     <tr><td>Real quantizers</td><td>Does "keep 5% at INT8" still matter on top of SVDQuant, GPTQ or AWQ?</td><td>Not scheduled</td><td>unknown</td></tr>
     <tr><td>Robustness</td><td>More seeds, CLIP-style metric, real memory and speed, a second model family</td><td>Not scheduled</td><td>unknown</td></tr>
   </tbody></table></div>
-  <p style="font-size:13.5px;color:var(--muted);margin-top:8px">To unblock S10 and S11: raise the Modal spend limit, or run on HF Jobs (needs the shared helper inlined into one script). Command once unblocked: <span class="mono">SCRIPT=s10_retrain.py modal run --detach scripts/modal_run.py</span>.</p>
+  <p style="font-size:13.5px;color:var(--muted);margin-top:8px">S10 and S11 are done (see above). Launch pattern for the rest: <span class="mono">SCRIPT=&lt;script&gt;.py modal run --detach scripts/modal_run.py</span>; add <span class="mono">SMOKE=1 WAIT=1</span> for a logged smoke test.</p>
 </section>
 
 <section id="samples">
@@ -267,6 +290,7 @@ verdict rule (pre-registered): SUPPORT if LPIPS &lt;= 0.310 and loop beats INT4 
     <li><b>Simulated INT4.</b> Weights are rounded and stored in BF16 (round-to-nearest, group 64). No SVDQuant, ConvRot or DiTAS baseline, no real 4-bit kernels, and no memory or speed measurement. A stronger quantizer would leave less to recover.</li>
     <li><b>One gate design.</b> S5 rules out a 24-parameter scalar gate on blocks 11–13. A gate conditioned on the hidden state, other blocks or longer training are untested.</li>
     <li><b>Small samples.</b> Turbo conclusions use 24 pairs; Raw LPIPS in S2 and S3 uses only 2 prompts. One seed throughout, so seed-to-seed spread is unknown.</li>
+    <li><b>One correction recipe.</b> S10 tried a single recipe (rank 32, 300 iterations, 32 prompts). It says nothing about much larger or differently designed corrections.</li>
     <li><b>Baseline caveat.</b> The all-INT4 baseline quantizes embedding, timestep and text-fusion layers that real quantizers may keep at higher precision. We did not verify what SVDQuant, GPTQ or AWQ do here, so the "5% at INT8" result is not yet shown to be new.</li>
     <li><b>Not recurrent.</b> The S3 correction is an additive low-rank residual, not a repeated block, so it says nothing in favor of looping.</li>
     <li><b>One metric family.</b> LPIPS and output error only. No prompt-alignment score and no human preference check.</li>
@@ -278,7 +302,7 @@ verdict rule (pre-registered): SUPPORT if LPIPS &lt;= 0.310 and loop beats INT4 
     <tr><td>S3 learned correction</td><td>A100 80GB, HF Jobs</td><td>86 min</td><td>≈ $3.6</td></tr>
     <tr><td>S4 Turbo re-check</td><td>A100 80GB, Modal (after one cancelled HF run)</td><td>≈ 40 min + 25 min lost</td><td>≈ $3</td></tr>
     <tr><td>S5 gated looping</td><td>A100 80GB, Modal</td><td>≈ 30 min</td><td>≈ $1.5–2</td></tr>
-    <tr><td>S6–S9 damage analysis and Raw</td><td>A100 80GB, Modal</td><td>≈ 2.5 h in total, incl. reruns</td><td>≈ $8, of which ≈ $2.5 lost to disconnects and a preemption</td></tr>
+    <tr><td>S6–S11 damage analysis, Raw, retrain</td><td>A100 80GB, Modal</td><td>≈ 3.5 h in total, incl. reruns</td><td>≈ $11, of which ≈ $2.5 lost to disconnects and a preemption</td></tr>
   </tbody></table></div>
   <p style="font-size:13.5px;color:var(--muted);margin-top:8px">Costs are runtime × list price, plus roughly $1 of smoke tests; not billing records. A phase-3 job that kept its state only in memory had to be rerun from scratch after a cancellation, which is why later scripts save partial results after every phase.</p>
 </section>
@@ -287,7 +311,7 @@ verdict rule (pre-registered): SUPPORT if LPIPS &lt;= 0.310 and loop beats INT4 
   <div class="sid">REPRODUCE</div><h2>Repo layout</h2>
 <pre class="code">looprecover/
   scripts/   s1..s5 + s6_diag.py s7_affine.py s8_raw24.py s9_cond.py s10_retrain.py lr_common.py modal_run.py
-  results/   s1..s9 JSON (per-block error, LPIPS, per-step metrics, gate tables, bootstrap CIs)
+  results/   s1..s10 JSON (per-block error, LPIPS, per-step metrics, gate tables, bootstrap CIs)
   docs/      diagrams (Excalidraw + PNG), samples
 # one A100 80GB per run
 hf jobs uv run --flavor a100-large --secrets HF_TOKEN scripts/s1_sensitivity.py
