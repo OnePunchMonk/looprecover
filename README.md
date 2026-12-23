@@ -1,7 +1,14 @@
 # looprecover
 
-Can repeating (or correcting) a quantized transformer block recover what INT4 quantization removes?
-Tested on Krea 2 (12B DiT), Raw and Turbo checkpoints. Short answer: **no evidence for looping. Most of the simulated-INT4 loss sits in a few conditioning layers (5% of weights); keeping those at INT8 beats any correction we trained, and retraining the correction on that corrected baseline gains nothing measurable.**
+Can repeating (or correcting) a quantized transformer block recover what INT4 quantization removes? Tested on two open text-to-image diffusion transformers, Krea 2 (12.8B, Raw and Turbo) and Ideogram 4.6 dev (9.3B), with simulated weight-only INT4 (round-to-nearest and a GPTQ-style quantizer, group size 64), scored by LPIPS and CLIP against each model's own BF16 render. All runs on one A100 80GB.
+
+**Short answer.**
+- **Looping does not recover INT4 loss.** A naive second pass makes images worse, a trained gated loop ties plain INT4. The second-pass update is almost orthogonal to the true block quantization error.
+- **Where the damage sits depends on the model.** In Krea 2 it is in the ~5% of weights outside the blocks (text fusion, timestep, input/output layers); keeping them at INT8 takes Turbo from 0.337 to 0.234 LPIPS. Real Krea quantized checkpoints already keep those layers in BF16, so this corrects our baseline rather than adding a technique. In Ideogram 4.6 dev those layers do not matter, the damage is in the blocks.
+- **Corrections work where the damage is.** On Ideogram a GPTQ-style quantizer takes block LPIPS from 0.356 to 0.228 and a rank-32 adapter to 0.307; on Krea Turbo the adapter gain is noise.
+- **CLIP text score does not move, LPIPS and CLIP-image fidelity do:** the loss is deviation from the BF16 image, not lost prompt alignment (consistent with earlier quantization papers).
+
+Everything is simulated (fake-quant): no real kernels, memory or speed. Single seed except S16 (four seeds). Prior art exists for most individual pieces, see Related work. Write-up with all tables: https://claude.ai/artifact/5UHmRvWxkPHfyizuttTCQ4
 
 ![experiment arc](docs/diagrams/01-experiment-arc.png)
 
@@ -111,7 +118,13 @@ S4 and S5 read BF16 reference images and S3 adapters from a private HF dataset r
 
 ## Related work
 
-SVDQuant (low-rank branch for 4-bit diffusion models), ConvRot, DiTAS. Not reproduced or compared here.
+Not reproduced or compared here; listed so claims are read in context.
+- Low-rank compensation of quantized diffusion transformers: SVDQuant (2411.05007), DiTAS (2409.07756), LoRaQ (2604.18117), KroQuant (2607.21446).
+- Sensitivity of timestep, conditioning and embedding layers: Qua2SeDiMo (2412.14628), TFMQ-DM (2311.16503), MixDQ (2405.17873), ViDiT-Q (2406.02540), ConvRot (2512.03673).
+- Looping and quantization: LoopBit (2612.15928), LoopQ (2605.16343), Quantizing Looped Transformers (2609.30820) quantize models that are already looped; Training-Free Looped Transformers (2605.23872) loops a frozen LLM block and finds naive reapplication usually degrades; TinyLoop (2612.10823) loops DiT blocks to recover pruned depth. We found no study of post-hoc looping to recover quantization loss in a non-looped DiT.
+- CLIP versus fidelity under quantization: QLIP (2507.10340), BitsFusion, DGQ (2501.04304), and the Ideogram 4.0 quantization report (2606.12280), which shows CLIP parity with LPIPS separation on a closely related model. Our CLIP result is a replication.
+
+A literature search was done with web search tools in December 2026 (abstracts and snippets, not full papers); absence of a paper is not proof it does not exist.
 
 ## License note
 
